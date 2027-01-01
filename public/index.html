@@ -594,12 +594,19 @@ ST.bar={reset(){Q={s:'t',nod:9,q:2,sad:0,talk:0,sn:9,cover:0,hair:-1,rev:9,bits:
 const clean=t=>String(t??'').normalize('NFKC').replace(/[\p{C}\p{Z}]+/gu,' ').trim(),cut8=t=>[...clean(t)].slice(0,8).join(''),nick=()=>cut8($('nick').value)||'ななし',nap=ms=>new Promise(r=>setTimeout(r,ms)),sec=()=>performance.now()/1000;
 let look=clamp(load('look',1)|0,0,2),netP=null,seekId=0,seekCh=null,invite='',joined=false,lock=null;
 const awake=async on=>{try{if(on)lock??=await navigator.wakeLock?.request('screen');else{await lock?.release();lock=null}}catch{}};
-function net(){return netP??=(async()=>{try{if(window.claude?.use){const r=await Promise.race([window.claude.use('room'),nap(20000).then(()=>null)]);return r?{join:n=>r.join(n)}:null}if(/^http/.test(location.protocol))return await wsNet()}catch(e){console.warn('通信:',e)}return null})()}
+function net(){return netP??=(async()=>{try{if(window.claude?.use){const r=await Promise.race([window.claude.use('room'),nap(20000).then(()=>null)]);return r?{join:n=>r.join(n)}:null}if(/^http/.test(location.protocol))return await wsNet().catch(webNet)}catch(e){console.warn('通信:',e)}return null})()}
+function hub(tx){ // 部屋の出入り。通信の方法が変わっても同じに使える
+  const rooms=new Map();let id='';const api={join:name=>new Promise((yes,no)=>{const r={list:[],yes,no};r.api={peers:()=>r.list,presence:async p=>tx({p:name,d:p}),leave:async()=>{rooms.delete(name);tx({l:name})}};rooms.set(name,r);tx({j:name})})};
+  return{got(m){if(m.id){id=m.id;return api}const r=rooms.get(m.r);if(!r)return;if(m.full){rooms.delete(m.r);return void r.no(new Error('満員'))}r.list=m.peers.map(p=>({peer:p.id,presence:p.p,sameTab:p.id===id,kind:'viewer'}));r.yes(r.api)},
+    end(){netP=null;for(const r of rooms.values()){r.list=[];r.no(new Error('切断'))}rooms.clear()}}}
 function wsNet(){return new Promise((ok,ng)=>{
-  const ws=new WebSocket(location.origin.replace(/^http/,'ws')+'/ws'),rooms=new Map();let id='';const tx=m=>ws.readyState===1&&ws.send(JSON.stringify(m));
-  ws.onerror=()=>ng(new Error('接続できません'));ws.onclose=()=>{netP=null;ng(new Error('切断'));for(const r of rooms.values()){r.list=[];r.no(new Error('切断'))}rooms.clear()};
-  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id){id=m.id;ok({join})}else if(m.r){const r=rooms.get(m.r);if(!r)return;if(m.full){rooms.delete(m.r);return r.no(new Error('満員'))}r.list=m.peers.map(p=>({peer:p.id,presence:p.p,sameTab:p.id===id,kind:'viewer'}));r.yes(r.api)}};
-  const join=name=>new Promise((yes,no)=>{const r={list:[],yes,no};r.api={peers:()=>r.list,presence:async p=>tx({p:name,d:p}),leave:async()=>{rooms.delete(name);tx({l:name})}};rooms.set(name,r);tx({j:name})});const hb=setInterval(()=>ws.readyState>1?clearInterval(hb):tx({hb:1}),25000)})}
+  const ws=new WebSocket(location.origin.replace(/^http/,'ws')+'/ws'),tx=m=>ws.readyState===1&&ws.send(JSON.stringify(m)),h=hub(tx);let up=false;const fail=()=>{up?h.end():ng(new Error('WebSocketが使えません'))},tm=setTimeout(()=>{if(!up){ng(new Error('時間切れ'));ws.close()}},5000);
+  ws.onclose=()=>{clearTimeout(tm);fail()};ws.onmessage=e=>{const a=h.got(JSON.parse(e.data));if(a){up=true;clearTimeout(tm);ok(a)}};
+  const hb=setInterval(()=>ws.readyState>1?clearInterval(hb):tx({hb:1}),25000)})}
+function webNet(){return new Promise((ok,ng)=>{ // WebSocketを通さないWi-Fiのための、ふつうのWeb通信
+  const es=new EventSource('/sse');let key='',q=[],busy=false,up=false,dead=false;const stop=()=>{if(dead)return;dead=true;es.close();up?h.end():ng(new Error('接続できません'))};
+  const go=async()=>{if(busy||dead||!q.length)return;busy=true;const b=q.splice(0,20);try{const r=await fetch('/tx',{method:'POST',headers:{'content-type':'application/json','x-key':key},body:JSON.stringify(b)});if(!r.ok)throw 0}catch{stop()}busy=false;go()},h=hub(m=>{q.push(m);go()});
+  const tm=setTimeout(stop,15000);es.onerror=stop;es.onmessage=e=>{const m=JSON.parse(e.data);if(m.key)key=m.key;const a=h.got(m);if(a){up=true;clearTimeout(tm);ok(a)}}})}
 
 // ---- 相手をさがす(お互いに指名し合えたら成立) ----
 const panel=p=>['lob','wai','rdy'].forEach(i=>$(i).hidden=i!==p);
