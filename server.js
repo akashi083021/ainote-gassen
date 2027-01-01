@@ -38,7 +38,9 @@ const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 8192 });
 wss.on('connection', (ws, req) => {
   let host = '';
   try { host = new URL(req.headers.origin).host; } catch {}
-  if (host !== req.headers.host || wss.clients.size > MAX_CLIENTS) return ws.close();
+  const no = host !== req.headers.host ? '別のページから' : wss.clients.size > MAX_CLIENTS ? '満員' : '';
+  console.log(no ? `接続を断りました: ${no}` : `接続しました: いま${wss.clients.size}人`);
+  if (no) return ws.close();
   const c = { id: crypto.randomBytes(8).toString('hex'), rooms: new Set() };
   let count = 0;
   const tick = setInterval(() => { count = 0; }, 1000);
